@@ -1,0 +1,13 @@
+interface:
+  display_name: ADHDao
+  short_description: Coordinate engineering sessions and review changes
+  default_prompt: Use $adhdao to track decisions and coordinate this work.
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true

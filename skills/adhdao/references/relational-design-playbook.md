@@ -1,0 +1,26 @@
+# Relational design · Playbook
+
+Constructive design flows for normalization, dual-identity membership protection, indexing, denormalization pricing and drift repair backing [Relational design](relational-design.md) and [Relational design cases](relational-design-guide.md).
+
+## Schema modeling and membership integrity
+
+1. **Normalize from row meaning and candidate keys ([D01](relational-design-guide.md#d01)–[D07](relational-design-guide.md#d07)):**
+   - Write one sentence defining what a single row represents, separating current active edges from historical audit events ([D01](relational-design-guide.md#d01), [D29](relational-design-guide.md#d29), [D30](relational-design-guide.md#d30)).
+   - Enumerate every candidate key and functional dependency (`X -> Y`) before adding a surrogate primary key; keep natural uniqueness constraints enforced ([D02](relational-design-guide.md#d02)). Eliminate repeating groups (`1NF`), partial composite-key dependencies (`2NF`), and non-key transitive determinants (`3NF`/`BCNF`) while verifying every split is lossless and dependency-preserving ([D03](relational-design-guide.md#d03)–[D06](relational-design-guide.md#d06)).
+   - Preserve inheritance explicitly: store shared defaults on the parent and a nullable override on the child (`COALESCE(child.override, parent.default)`), never collapsing explicit values equal to today’s default into `NULL` ([D07](relational-design-guide.md#d07)).
+2. **Protect mutable memberships with two distinct identities ([D08](relational-design-guide.md#d08)–[D14](relational-design-guide.md#d14)):**
+   - **Business edge key:** Enforce uniqueness on active rows (e.g. a partial unique index `UNIQUE (org_id, user_id) WHERE revoked_at IS NULL`) to prevent duplicate concurrent grants while preserving first creator/role via targeted `ON CONFLICT` — in PostgreSQL, targeting a partial unique index requires repeating its matching `WHERE` predicate (`ON CONFLICT (org_id, user_id) WHERE revoked_at IS NULL DO NOTHING RETURNING ...`) ([D08](relational-design-guide.md#d08), [D10](relational-design-guide.md#d10)).
+   - **Durable operation receipt + revocation epoch:** Keep request receipts independent of edge deletion (including successful no-ops) so a lost reply replayed *after* revocation never resurrects access ([D09](relational-design-guide.md#d09), [D11](relational-design-guide.md#d11), [D12](relational-design-guide.md#d12)). Distinguish expired/pruned receipts from rolled-back attempts before allowing a late replay to re-grant ([D13](relational-design-guide.md#d13)), and advance a per-target revocation epoch to fence paused in-flight grants even when no row existed yet ([D14](relational-design-guide.md#d14)).
+
+## Query-driven indexing, denormalization and reconciliation
+
+- **Design indexes from real queries and plans ([D15](relational-design-guide.md#d15)–[D18](relational-design-guide.md#d18)):** Order composite keys by equality filters first, then sort/range columns; verify both lookup directions (`(org_id, user_id)` vs. `(user_id, org_id)`), inspect `EXPLAIN (ANALYZE, BUFFERS)` heap fetches under live updates before trusting index-only scans, and weight read savings against write amplification across busy and quiet tenants. Measure database buffer-cache hit rates before adding a role cache ([D19](relational-design-guide.md#d19)).
+- **Price denormalization before duplicating a single column ([D20](relational-design-guide.md#d20)–[D24](relational-design-guide.md#d24)):** Prove the endpoint actually removes the join (no other projected, filtered, sorted or policy column still needs it), measure table bloat and fan-out rename cost, assign per-field freshness limits (never mix authorization fields with display labels), and compare synchronous acceptance latency against total background staging, fan-out and restart rework ([D24](relational-design-guide.md#d24)).
+- **Close divergence with fenced reconciliation ([D25](relational-design-guide.md#d25)–[D28](relational-design-guide.md#d28)):** Guard derived writes with source version numbers so a slow create or stale repair scan cannot overwrite a newer rename ([D25](relational-design-guide.md#d25), [D27](relational-design-guide.md#d27)). Sweep shards independently from authoritative state with resumable checkpoints and oldest-mismatch alerting ([D26](relational-design-guide.md#d26), [D28](relational-design-guide.md#d28)).
+
+## Prior art
+
+- **Edgar F. Codd (CACM 1970 & 1971/1972):** *"A Relational Model of Data for Large Shared Data Banks"* (relational model, candidate keys, 1NF) and *"Further Normalization of the Data Base Relational Model"* (2NF/3NF and update, insertion and deletion anomaly analysis).
+- **Markus Winand:** *SQL Performance Explained* — practical B-tree composite key ordering, index-only scans (`INCLUDE` covering columns), heap-fetch visibility maps and write-amplification trade-offs.
+- **PostgreSQL Partial Unique Indexes & `EXPLAIN (ANALYZE, BUFFERS)`:** Enforcing uniqueness strictly over active lifecycle states while retaining historical rows and verifying real visibility-map / heap I/O costs.
+- **PostgreSQL `pg_stat_statements` & Idempotent Reconciliation Sweeps:** Weighting index and denormalization trade-offs by live query frequency while independently auditing derived tables against authoritative state.
